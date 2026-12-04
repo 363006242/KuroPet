@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "species": "dog",
+  "pet": {
+    "id": "maple-teddy",
+    "name": "Maple",
+    "dogBreed": "toy-poodle",
+    "furColor": "#b6744e",
+    "bellyBibColor": "#f7e7cf",
+    "earOuterColor": "#ab6349",
+    "eyeColorTop": "#6d4933",
+    "dogSculpt": {
+      "head": [1.08, 0.92],
+      "body": [1.18, 0.90],
+      "muzzle": [1.10, 0.83],
+      "earSize": [1.23, 1.19],
+      "ears": "drop",
+      "tail": "pom",
+      "coat": "smooth",
+      "mark": "solid",
+      "motion": {"wagSpeed": 17, "wagRange": 0.82, "tiltScale": 1.08}
+    }
+  },
+  "credit": {"author": "KuroPet contributors", "license": "MIT"}
+}

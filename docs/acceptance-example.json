@@ -1,0 +1,8 @@
+{
+  "version": "v1.0.0",
+  "platforms": {
+    "macos-arm64": { "result": "pending", "osVersion": "", "artifactSha256": "", "evidence": "" },
+    "windows-10-x64": { "result": "pending", "osVersion": "", "artifactSha256": "", "evidence": "" },
+    "windows-11-x64": { "result": "pending", "osVersion": "", "artifactSha256": "", "evidence": "" }
+  }
+}

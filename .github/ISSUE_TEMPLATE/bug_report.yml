@@ -1,0 +1,22 @@
+name: Report a bug
+description: Report a repeatable KuroPet issue
+title: "[Bug] "
+body:
+  - type: input
+    id: platform
+    attributes:
+      label: KuroPet version, OS and CPU architecture
+      placeholder: v1.0.0 / Windows 11 / x64
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: Pet and render mode
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps, expected behavior and observed behavior
+      description: Remove tokens, account names, local paths and private contents from any attachments.
+    validations:
+      required: true

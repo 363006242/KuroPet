@@ -1,0 +1,14 @@
+[
+  {
+    "id": "toy-poodle", "name": "奶油泰迪", "english": "Cream Teddy",
+    "fur": "#e0b575", "cream": "#f7e4c7", "ear": "#d1a066", "iris": "#1c1714",
+    "head": [1.09, 1.0], "body": [1.13, 0.87], "muzzle": [1.02, 0.94],
+    "ears": "drop", "earSize": [1.15, 1.02], "tail": "pom", "coat": "tuft", "mark": "solid"
+  },
+  {
+    "id": "westie", "name": "白色西高地", "english": "White Westie",
+    "fur": "#eee6d7", "cream": "#fff6e6", "ear": "#deb1a3", "iris": "#18191a",
+    "head": [0.97, 0.92], "body": [0.94, 0.97], "muzzle": [0.92, 1.12],
+    "ears": "prick", "earSize": [0.94, 0.88], "tail": "saber", "coat": "ruff", "mark": "solid"
+  }
+]

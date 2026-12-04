@@ -1,0 +1,10 @@
+name: Request a feature or pet
+description: Suggest a new interaction or pet.
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: What would you like to see?
+      description: For a pet, describe its silhouette and behavior. Include attribution for any reference assets.
+    validations:
+      required: true

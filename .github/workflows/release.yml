@@ -1,0 +1,259 @@
+name: KuroPet desktop CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      sign_candidate:
+        description: Sign a candidate for native acceptance
+        type: boolean
+        default: false
+      publish:
+        description: Publish the accepted signed candidate from this stable tag
+        type: boolean
+        default: false
+      candidate_run:
+        description: Actions run ID that produced the signed candidate
+        type: string
+        default: ''
+
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    if: "!inputs.publish"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            suffix: macos-arm64
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            suffix: windows-x64
+    runs-on: ${{ matrix.os }}
+    environment: ${{ inputs.sign_candidate && 'release-signing' || 'ci' }}
+    env:
+      TARGET: ${{ matrix.target }}
+      SUFFIX: ${{ matrix.suffix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: npm ci
+      - run: npm run test:fast
+        shell: bash
+        env:
+          KUROPET_DATA_DIR: ${{ runner.temp }}/kuropet-tests
+      - run: npx playwright-core install chromium
+      - run: npm run test:render
+      - name: Build unsigned preview packages
+        if: '!inputs.sign_candidate'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            APPLE_SIGNING_IDENTITY=- npm run tauri -- build --ci --target "$TARGET" --bundles app
+          else
+            npm run tauri -- build --ci --target "$TARGET" --bundles nsis
+          fi
+      - name: Build signed macOS app
+        if: inputs.sign_candidate && runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -eu
+          : "${APPLE_CERTIFICATE:?}" "${APPLE_CERTIFICATE_PASSWORD:?}" "${APPLE_SIGNING_IDENTITY:?}"
+          : "${APPLE_ID:?}" "${APPLE_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          npm run tauri -- build --ci --target "$TARGET" --bundles app
+      - name: Build signed Windows installer
+        if: inputs.sign_candidate && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_PFX: ${{ secrets.WINDOWS_PFX }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:WINDOWS_PFX -or -not $env:WINDOWS_PFX_PASSWORD) { throw 'Signing credentials needed.' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'kuropet-sign.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_PFX))
+            $password = ConvertTo-SecureString $env:WINDOWS_PFX_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+            $config = @{bundle=@{windows=@{certificateThumbprint=$cert.Thumbprint; digestAlgorithm='sha256'; timestampUrl='http://timestamp.digicert.com'; tsp=$true}}} |
+              ConvertTo-Json -Compress -Depth 6
+            $configFile = Join-Path $env:RUNNER_TEMP 'kuropet-sign.json'
+            Set-Content -LiteralPath $configFile -Value $config
+            npm run tauri -- build --ci --target $env:TARGET --bundles nsis --config $configFile
+            if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed.' }
+            $setup = Get-ChildItem "src-tauri/target/$env:TARGET/release/bundle/nsis/*setup.exe" | Select-Object -First 1
+            if ((Get-AuthenticodeSignature -LiteralPath $setup.FullName).Status -ne 'Valid') { throw 'Installer signature could not be verified.' }
+          } finally {
+            if (Test-Path $pfx) { Remove-Item -LiteralPath $pfx -Force }
+          }
+      - name: Package and smoke test macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          SIGN_CANDIDATE: ${{ inputs.sign_candidate }}
+          APPLE_ID: ${{ inputs.sign_candidate && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ inputs.sign_candidate && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ inputs.sign_candidate && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          set -eu
+          APP="src-tauri/target/$TARGET/release/bundle/macos/KuroPet.app"
+          mkdir release
+          codesign --verify --deep --strict "$APP"
+          node scripts/smoke-mcp.mjs "$PWD/$APP/Contents/MacOS/KuroPet"
+          DMG="$PWD/release/KuroPet-$SUFFIX.dmg"
+          bash scripts/package-macos.sh "$APP" "$DMG"
+          if [ "$SIGN_CANDIDATE" = true ]; then
+            xcrun notarytool submit "$DMG" --wait --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID"
+            xcrun stapler staple "$DMG"
+            xcrun stapler validate "$DMG"
+            spctl --assess --type execute "$APP"
+          fi
+      - name: Package and smoke test Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = "src-tauri/target/$env:TARGET/release"
+          $setup = Get-ChildItem "$source/bundle/nsis/*setup.exe" | Select-Object -First 1
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exit $($process.ExitCode)" }
+          node scripts/smoke-mcp.mjs (Join-Path $env:LOCALAPPDATA 'KuroPet\KuroPet.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Native smoke test failed.' }
+          New-Item -ItemType Directory -Path release | Out-Null
+          Copy-Item $setup.FullName release/KuroPet-windows-x64-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.suffix }}-${{ inputs.sign_candidate && 'signed' || 'preview' }}
+          path: release/*
+          if-no-files-found: error
+
+  intel-preview:
+    if: vars.BUILD_MACOS_INTEL == 'true' && !inputs.publish && !inputs.sign_candidate
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - run: npm ci
+      - run: npm run test:fast
+      - run: APPLE_SIGNING_IDENTITY=- npm run tauri -- build --ci --target x86_64-apple-darwin --bundles app
+      - run: node scripts/smoke-mcp.mjs "$PWD/src-tauri/target/x86_64-apple-darwin/release/bundle/macos/KuroPet.app/Contents/MacOS/KuroPet"
+      - run: bash scripts/package-macos.sh src-tauri/target/x86_64-apple-darwin/release/bundle/macos/KuroPet.app "$PWD/KuroPet-macos-x64.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64-preview
+          path: KuroPet-macos-x64.dmg
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.sign_candidate && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify candidate run and source version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+        run: |
+          set -eu
+          VERSION=$(node -p "require('./package.json').version")
+          [[ "$CANDIDATE_RUN" =~ ^[0-9]+$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [ "$GITHUB_REF_NAME" = "v$VERSION" ]
+          node -e 'if(require("./src-tauri/tauri.conf.json").version !== require("./package.json").version) process.exit(1)'
+          RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN")
+          CANDIDATE_SHA=$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<<"$RUN")
+          [ "$(jq -er '.conclusion' <<<"$RUN")" = success ]
+          [ "$(jq -er '.event' <<<"$RUN")" = workflow_dispatch ]
+          [ "$(jq -er '.path' <<<"$RUN")" = .github/workflows/release.yml ]
+          git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
+          [ "$(git diff --name-only "$CANDIDATE_SHA" HEAD)" = "docs/acceptance/$GITHUB_REF_NAME.json" ]
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
+          pattern: '*-signed'
+          merge-multiple: true
+          path: release
+      - name: Release accepted packages and source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          node scripts/check-release-acceptance.mjs "$GITHUB_REF_NAME" release
+          git archive --format=zip --prefix=KuroPet/ -o "release/KuroPet-source-${GITHUB_REF_NAME}.zip" "$GITHUB_SHA"
+          (
+            cd release
+            sha256sum KuroPet-* > SHA256SUMS
+          )
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "KuroPet $GITHUB_REF_NAME" \
+            --notes-file docs/release-notes.md release/*
+
+  publish-beta:
+    if: always() && github.event_name == 'push' && github.ref == 'refs/tags/v0.9.0-beta' && needs.desktop.result == 'success'
+    needs: [desktop, intel-preview]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-preview'
+          merge-multiple: true
+          path: release
+      - name: Publish verified native CI builds as a prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")" ]
+          test -s release/KuroPet-macos-arm64.dmg
+          test -s release/KuroPet-windows-x64-setup.exe
+          git archive --format=zip --prefix=KuroPet/ -o "release/KuroPet-source-$GITHUB_REF_NAME.zip" "$GITHUB_SHA"
+          (
+            cd release
+            sha256sum KuroPet-* > SHA256SUMS
+          )
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
+            --title 'KuroPet 0.9.0 Beta' --notes-file docs/beta-release.md release/*

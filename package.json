@@ -1,0 +1,31 @@
+{
+  "name": "kuro-pet",
+  "version": "0.9.0-beta",
+  "private": true,
+  "description": "Open-source cross-platform desktop pets, based on KuroCat",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "build:linux": "tsc && vite build --config src-kylin/vite.linux.config.ts",
+    "build:android-web": "vite build --config android/vite.android.config.ts",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "test:fast": "npm run build && node scripts/test-agent-companion-label.mjs && node scripts/test-cat2d-math.mjs && node scripts/test-handover-compat.mjs && node scripts/test-key-bubbles.mjs && node scripts/test-obs-eye-anchor.mjs && cargo test --manifest-path src-tauri/Cargo.toml --locked --lib",
+    "test:render": "node scripts/test-art-preview.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.7",
+    "@types/three": "^0.187.0",
+    "playwright-core": "^1.61.0",
+    "three-webgl1": "npm:three@^0.162.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}
